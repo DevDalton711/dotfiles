@@ -1,0 +1,16 @@
+# Included from ~/.gitconfig by install.sh. Keep identity (name, email) out of
+# this public repo. Codespaces sets it for you; on Crostini set it once by hand.
+[alias]
+	# Your push-all: date-stamped message by default, or pass your own.
+	push-all = "!f() { git add -A && git commit -m \"${1:-$(date +%Y-%m-%d) update}\" && git push; }; f"
+	st = status --short --branch
+	last = log -1 --stat
+	lg = log --oneline --graph --decorate -20
+[init]
+	defaultBranch = main
+[push]
+	autoSetupRemote = true
+[pull]
+	rebase = true
+[fetch]
+	prune = true

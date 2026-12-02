@@ -1,33 +1,137 @@
 #!/usr/bin/env bash
-set -e
+# Personal dotfiles installer.
+# Safe to run any number of times on Crostini, Codespaces or a local dev container.
+# Owns personal tools only (shell, git, Claude Code, skills, MCP).
+# Project tools (Node, Python, gcloud, deps) belong in each repo's .devcontainer.
+set -euo pipefail
 
 DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 
-# Create global config directories
-mkdir -p ~/.agents ~/.claude ~/.gemini
+log() { printf '[dotfiles] %s\n' "$*"; }
 
-# Symlink your dotfiles skills directory to the agent locations
-ln -sfn "$DOTFILES_DIR/skills" ~/.agents/skills
-ln -sfn "$DOTFILES_DIR/skills" ~/.claude/skills
-ln -sfn "$DOTFILES_DIR/skills" ~/.gemini/skills
+# ---------------------------------------------------------------- environment
+if [ "${CODESPACES:-}" = "true" ]; then
+  ENV_NAME=codespaces
+elif [ -n "${REMOTE_CONTAINERS:-}" ] || [ -f /.dockerenv ]; then
+  ENV_NAME=devcontainer
+elif [ -d /mnt/chromeos ]; then
+  ENV_NAME=crostini
+else
+  ENV_NAME=linux
+fi
+log "Environment: $ENV_NAME"
 
-# Link Claude MCP configuration
-mkdir -p "$HOME/.claude"
-if [ -f "$DOTFILES_DIR/claude/mcp.json" ]; then
-  ln -sf "$DOTFILES_DIR/claude/mcp.json" "$HOME/.claude/mcp.json"
-  echo "Linked Claude MCP configuration to ~/.claude/mcp.json"
+# Link SRC to DEST. A real file or folder already at DEST is backed up first,
+# so a link never lands inside an existing directory.
+link() {
+  local src="$1" dest="$2"
+  mkdir -p "$(dirname "$dest")"
+  if [ -e "$dest" ] && [ ! -L "$dest" ]; then
+    mv "$dest" "$dest.bak.$(date +%Y%m%d%H%M%S)"
+    log "Backed up existing $dest"
+  fi
+  ln -sfn "$src" "$dest"
+}
+
+# Append a block to a file once, keyed by a marker comment.
+append_once() {
+  local file="$1" marker="$2" block="$3"
+  touch "$file"
+  grep -qF "$marker" "$file" || printf '\n%s\n%s\n' "$marker" "$block" >> "$file"
+}
+
+# ---------------------------------------------------------------- shell
+link "$DOTFILES_DIR/.bash_aliases" "$HOME/.bash_aliases"
+# Debian's stock .bashrc already sources ~/.bash_aliases. Only add it if no
+# active (uncommented) line does.
+if ! grep -qE '^[[:space:]]*(\.|source)[[:space:]]+~/\.bash_aliases' "$HOME/.bashrc" 2>/dev/null; then
+  append_once "$HOME/.bashrc" "# dotfiles: aliases" \
+    '[ -f ~/.bash_aliases ] && . ~/.bash_aliases'
+fi
+append_once "$HOME/.bashrc" "# dotfiles: local bin" \
+  'case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac'
+
+# ---------------------------------------------------------------- git
+GIT_INCLUDE="$DOTFILES_DIR/git/aliases.gitconfig"
+if ! git config --global --get-all include.path 2>/dev/null | grep -qxF "$GIT_INCLUDE"; then
+  git config --global --add include.path "$GIT_INCLUDE"
+  log "Added git aliases include"
 fi
 
-# Link workspace-level MCP config if inside a workspace
-if [ -d "/workspaces/agentic-lab" ] && [ -f "$DOTFILES_DIR/claude/mcp.json" ]; then
-  ln -sf "$DOTFILES_DIR/claude/mcp.json" "/workspaces/agentic-lab/.mcp.json"
-  echo "Linked .mcp.json to /workspaces/agentic-lab/.mcp.json"
-fi
-# Symlink .bash_aliases to home directory
-DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ln -sf "$DOTFILES_DIR/.bash_aliases" "$HOME/.bash_aliases"
+# ---------------------------------------------------------------- agent skills
+# Each repo skill is linked one by one, so a skills folder can still hold
+# skills that aren't in the repo (like Claude Code's own synced/ folder),
+# and those never end up inside this repo.
+for dir in "$CLAUDE_DIR" "$HOME/.agents" "$HOME/.gemini"; do
+  skills="$dir/skills"
+  # An older version of this script linked the whole folder. Undo that.
+  if [ -L "$skills" ]; then rm "$skills"; fi
+  mkdir -p "$skills"
+  for skill in "$DOTFILES_DIR"/skills/*/; do
+    [ -d "$skill" ] || continue
+    link "${skill%/}" "$skills/$(basename "$skill")"
+  done
+  # Drop links to skills that were removed from the repo.
+  for l in "$skills"/*; do
+    if [ -L "$l" ] && [ ! -e "$l" ] && readlink "$l" | grep -q "^$DOTFILES_DIR/"; then rm "$l"; fi
+  done
+done
 
-# Ensure .bashrc loads .bash_aliases
-if ! grep -q "source ~/.bash_aliases" "$HOME/.bashrc" 2>/dev/null; then
-  echo -e "\nif [ -f ~/.bash_aliases ]; then\n    . ~/.bash_aliases\nfi" >> "$HOME/.bashrc"
+# ---------------------------------------------------------------- Claude Code
+link "$DOTFILES_DIR/claude/CLAUDE.md"        "$CLAUDE_DIR/CLAUDE.md"
+link "$DOTFILES_DIR/claude/keybindings.json" "$CLAUDE_DIR/keybindings.json"
+
+# settings.json is merged, not linked: each machine keeps its own hooks,
+# plugins and anything else, and gets the shared deny rules added.
+SETTINGS="$CLAUDE_DIR/settings.json"
+SHARED="$DOTFILES_DIR/claude/settings.json"
+if [ -L "$SETTINGS" ]; then
+  # An older version of this script linked it. Turn it back into a real file.
+  cp --remove-destination "$(readlink -f "$SETTINGS")" "$SETTINGS"
 fi
+if [ ! -s "$SETTINGS" ]; then
+  cp "$SHARED" "$SETTINGS"
+  log "Added Claude Code settings"
+elif command -v jq >/dev/null; then
+  tmp="$(mktemp)"
+  jq -s '.[0] as $d | .[1]
+         | .["$schema"] = $d["$schema"]
+         | .permissions.deny = (((.permissions.deny // []) + $d.permissions.deny) | unique)' \
+    "$SHARED" "$SETTINGS" > "$tmp"
+  if ! cmp -s "$tmp" "$SETTINGS"; then
+    cp "$SETTINGS" "$SETTINGS.bak.$(date +%Y%m%d%H%M%S)"
+    mv "$tmp" "$SETTINGS"
+    log "Merged shared deny rules into Claude Code settings"
+  else
+    rm "$tmp"
+  fi
+else
+  log "jq not found: skipped merging deny rules into $SETTINGS"
+fi
+# Hooks stay on each machine in $CLAUDE_DIR/hooks; this script doesn't touch them.
+
+# Native install (not npm). Skipped if claude is already on PATH.
+CLAUDE_BIN="$(command -v claude || true)"
+if [ -z "$CLAUDE_BIN" ] && [ -x "$HOME/.local/bin/claude" ]; then
+  CLAUDE_BIN="$HOME/.local/bin/claude"
+fi
+if [ -z "$CLAUDE_BIN" ]; then
+  log "Installing Claude Code (native)"
+  curl -fsSL https://claude.ai/install.sh | bash
+  CLAUDE_BIN="$HOME/.local/bin/claude"
+fi
+
+# User-scope MCP servers live in ~/.claude.json, which Claude Code manages.
+# Register them with the CLI instead of linking a file it never reads.
+if [ -n "${GH_PAT:-}" ] && [ -x "$CLAUDE_BIN" ]; then
+  "$CLAUDE_BIN" mcp remove --scope user github >/dev/null 2>&1 || true
+  "$CLAUDE_BIN" mcp add-json --scope user github \
+    "{\"type\":\"http\",\"url\":\"https://api.githubcopilot.com/mcp\",\"headers\":{\"Authorization\":\"Bearer ${GH_PAT}\"}}" \
+    >/dev/null
+  log "Registered GitHub MCP server (user scope)"
+else
+  log "GH_PAT not set: skipped GitHub MCP server"
+fi
+
+log "Done. Open a new terminal to pick up shell changes."
