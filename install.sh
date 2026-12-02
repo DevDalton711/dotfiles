@@ -60,18 +60,56 @@ if ! git config --global --get-all include.path 2>/dev/null | grep -qxF "$GIT_IN
 fi
 
 # ---------------------------------------------------------------- agent skills
-# One skills folder, shared by every agent CLI.
+# Each repo skill is linked one by one, so a skills folder can still hold
+# skills that aren't in the repo (like Claude Code's own synced/ folder),
+# and those never end up inside this repo.
 for dir in "$CLAUDE_DIR" "$HOME/.agents" "$HOME/.gemini"; do
-  link "$DOTFILES_DIR/skills" "$dir/skills"
+  skills="$dir/skills"
+  # An older version of this script linked the whole folder. Undo that.
+  if [ -L "$skills" ]; then rm "$skills"; fi
+  mkdir -p "$skills"
+  for skill in "$DOTFILES_DIR"/skills/*/; do
+    [ -d "$skill" ] || continue
+    link "${skill%/}" "$skills/$(basename "$skill")"
+  done
+  # Drop links to skills that were removed from the repo.
+  for l in "$skills"/*; do
+    if [ -L "$l" ] && [ ! -e "$l" ] && readlink "$l" | grep -q "^$DOTFILES_DIR/"; then rm "$l"; fi
+  done
 done
 
 # ---------------------------------------------------------------- Claude Code
 link "$DOTFILES_DIR/claude/CLAUDE.md"        "$CLAUDE_DIR/CLAUDE.md"
-link "$DOTFILES_DIR/claude/settings.json"    "$CLAUDE_DIR/settings.json"
 link "$DOTFILES_DIR/claude/keybindings.json" "$CLAUDE_DIR/keybindings.json"
-# Hook scripts, if you keep them in the repo. Point hook commands at
-# ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks/... so they work in Codespaces too.
-[ -d "$DOTFILES_DIR/claude/hooks" ] && link "$DOTFILES_DIR/claude/hooks" "$CLAUDE_DIR/hooks"
+
+# settings.json is merged, not linked: each machine keeps its own hooks,
+# plugins and anything else, and gets the shared deny rules added.
+SETTINGS="$CLAUDE_DIR/settings.json"
+SHARED="$DOTFILES_DIR/claude/settings.json"
+if [ -L "$SETTINGS" ]; then
+  # An older version of this script linked it. Turn it back into a real file.
+  cp --remove-destination "$(readlink -f "$SETTINGS")" "$SETTINGS"
+fi
+if [ ! -s "$SETTINGS" ]; then
+  cp "$SHARED" "$SETTINGS"
+  log "Added Claude Code settings"
+elif command -v jq >/dev/null; then
+  tmp="$(mktemp)"
+  jq -s '.[0] as $d | .[1]
+         | .["$schema"] = $d["$schema"]
+         | .permissions.deny = (((.permissions.deny // []) + $d.permissions.deny) | unique)' \
+    "$SHARED" "$SETTINGS" > "$tmp"
+  if ! cmp -s "$tmp" "$SETTINGS"; then
+    cp "$SETTINGS" "$SETTINGS.bak.$(date +%Y%m%d%H%M%S)"
+    mv "$tmp" "$SETTINGS"
+    log "Merged shared deny rules into Claude Code settings"
+  else
+    rm "$tmp"
+  fi
+else
+  log "jq not found: skipped merging deny rules into $SETTINGS"
+fi
+# Hooks stay on each machine in $CLAUDE_DIR/hooks; this script doesn't touch them.
 
 # Native install (not npm). Skipped if claude is already on PATH.
 CLAUDE_BIN="$(command -v claude || true)"
