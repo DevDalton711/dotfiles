@@ -1,1 +1,3 @@
-skills/synced/
+*.bak.*
+.env
+.env.*
