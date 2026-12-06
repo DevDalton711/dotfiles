@@ -140,4 +140,29 @@ else
   log "GH_PAT not set: skipped GitHub MCP server"
 fi
 
+# ---------------------------------------------------------------- fzf
+# Fuzzy search for the shell (keys are set up in .bash_aliases). Official repo,
+# pinned release, installed to ~/.fzf without sudo, so Crostini and Codespaces
+# get the same version. Distro packages are too old for `fzf --bash`.
+# To upgrade: change FZF_VERSION and run dotup.
+FZF_VERSION=0.75.0
+FZF_DIR="$HOME/.fzf"
+fzf_have="$("$FZF_DIR/bin/fzf" --version 2>/dev/null | cut -d' ' -f1 || true)"
+if [ "$fzf_have" != "$FZF_VERSION" ]; then
+  log "Installing fzf $FZF_VERSION"
+  if [ -d "$FZF_DIR/.git" ]; then
+    git -C "$FZF_DIR" fetch --quiet --depth 1 origin tag "v$FZF_VERSION"
+    git -C "$FZF_DIR" -c advice.detachedHead=false checkout --quiet "v$FZF_VERSION"
+  else
+    if [ -e "$FZF_DIR" ]; then
+      mv "$FZF_DIR" "$FZF_DIR.bak.$(date +%Y%m%d%H%M%S)"
+      log "Backed up existing $FZF_DIR"
+    fi
+    git clone --quiet --depth 1 --branch "v$FZF_VERSION" \
+      https://github.com/junegunn/fzf.git "$FZF_DIR"
+  fi
+  # --bin downloads the binary only; it doesn't touch .bashrc.
+  "$FZF_DIR/install" --bin >/dev/null
+fi
+
 log "Done. Open a new terminal to pick up shell changes."
