@@ -88,32 +88,52 @@ link "$DOTFILES_DIR/claude/keybindings.json" "$CLAUDE_DIR/keybindings.json"
 # Same global rules for Antigravity (CLI and app) as for Claude Code.
 link "$DOTFILES_DIR/claude/CLAUDE.md" "$HOME/.gemini/GEMINI.md"
 
+# Claude-only skills (slash commands like /new-app). Linked into Claude Code's
+# skills folder only, not the shared agent folders above.
+for skill in "$DOTFILES_DIR"/claude/skills/*/; do
+  [ -d "$skill" ] || continue
+  link "${skill%/}" "$CLAUDE_DIR/skills/$(basename "$skill")"
+done
+
 # settings.json is merged, not linked: each machine keeps its own hooks,
-# plugins and anything else, and gets the shared deny rules added.
+# plugins and anything else, and gets the shared allow and deny rules added.
+# The status line is set to this repo's script unless the machine already
+# has a different status line, which is left alone.
 SETTINGS="$CLAUDE_DIR/settings.json"
 SHARED="$DOTFILES_DIR/claude/settings.json"
+STATUSLINE="$DOTFILES_DIR/claude/statusline.sh"
+chmod +x "$STATUSLINE"
 if [ -L "$SETTINGS" ]; then
   # An older version of this script linked it. Turn it back into a real file.
   cp --remove-destination "$(readlink -f "$SETTINGS")" "$SETTINGS"
 fi
-if [ ! -s "$SETTINGS" ]; then
-  cp "$SHARED" "$SETTINGS"
-  log "Added Claude Code settings"
-elif command -v jq >/dev/null; then
+if command -v jq >/dev/null; then
+  had_settings=no
+  if [ -s "$SETTINGS" ]; then had_settings=yes; else echo '{}' > "$SETTINGS"; fi
   tmp="$(mktemp)"
-  jq -s '.[0] as $d | .[1]
+  jq -s --arg sl "$STATUSLINE" '.[0] as $d | .[1]
          | .["$schema"] = $d["$schema"]
-         | .permissions.deny = (((.permissions.deny // []) + $d.permissions.deny) | unique)' \
+         | .permissions.allow = (((.permissions.allow // []) + $d.permissions.allow) | unique)
+         | .permissions.deny = (((.permissions.deny // []) + $d.permissions.deny) | unique)
+         | if (.statusLine == null) or ((.statusLine.command // "") | endswith("/claude/statusline.sh"))
+           then .statusLine = {"type": "command", "command": $sl}
+           else . end' \
     "$SHARED" "$SETTINGS" > "$tmp"
   if ! cmp -s "$tmp" "$SETTINGS"; then
-    cp "$SETTINGS" "$SETTINGS.bak.$(date +%Y%m%d%H%M%S)"
+    [ "$had_settings" = no ] || cp "$SETTINGS" "$SETTINGS.bak.$(date +%Y%m%d%H%M%S)"
     mv "$tmp" "$SETTINGS"
-    log "Merged shared deny rules into Claude Code settings"
+    log "Merged shared rules into Claude Code settings"
   else
     rm "$tmp"
   fi
+  if ! jq -e --arg sl "$STATUSLINE" '.statusLine.command == $sl' "$SETTINGS" >/dev/null; then
+    log "Kept this machine's own status line in $SETTINGS"
+  fi
+elif [ ! -s "$SETTINGS" ]; then
+  cp "$SHARED" "$SETTINGS"
+  log "Added Claude Code settings (no jq: status line skipped)"
 else
-  log "jq not found: skipped merging deny rules into $SETTINGS"
+  log "jq not found: skipped merging rules and status line into $SETTINGS"
 fi
 # Hooks stay on each machine in $CLAUDE_DIR/hooks; this script doesn't touch them.
 
