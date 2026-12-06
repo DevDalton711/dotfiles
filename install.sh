@@ -63,7 +63,9 @@ fi
 # Each repo skill is linked one by one, so a skills folder can still hold
 # skills that aren't in the repo (like Claude Code's own synced/ folder),
 # and those never end up inside this repo.
-for dir in "$CLAUDE_DIR" "$HOME/.agents" "$HOME/.gemini"; do
+# ~/.gemini/skills is read by Antigravity CLI; ~/.gemini/config/skills by the
+# Antigravity app too. ~/.agents/skills is kept for tools that use the shared path.
+for dir in "$CLAUDE_DIR" "$HOME/.agents" "$HOME/.gemini" "$HOME/.gemini/config"; do
   skills="$dir/skills"
   # An older version of this script linked the whole folder. Undo that.
   if [ -L "$skills" ]; then rm "$skills"; fi
@@ -81,6 +83,10 @@ done
 # ---------------------------------------------------------------- Claude Code
 link "$DOTFILES_DIR/claude/CLAUDE.md"        "$CLAUDE_DIR/CLAUDE.md"
 link "$DOTFILES_DIR/claude/keybindings.json" "$CLAUDE_DIR/keybindings.json"
+
+# ---------------------------------------------------------------- Antigravity
+# Same global rules for Antigravity (CLI and app) as for Claude Code.
+link "$DOTFILES_DIR/claude/CLAUDE.md" "$HOME/.gemini/GEMINI.md"
 
 # settings.json is merged, not linked: each machine keeps its own hooks,
 # plugins and anything else, and gets the shared deny rules added.
