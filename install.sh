@@ -185,4 +185,22 @@ if [ "$fzf_have" != "$FZF_VERSION" ]; then
   "$FZF_DIR/install" --bin >/dev/null
 fi
 
+# ---------------------------------------------------------------- claude-mem
+# Memory plugin for Claude Code, from thedotmack's repo only (look-alike copies
+# exist). It's a plugin, so Claude Code installs it; copying files won't work.
+# Memory stays in ~/.claude-mem on each machine: a new codespace starts empty.
+# Needs Node 20.19+ or 22.12+; it adds Bun and uv itself if they're missing.
+if [ -x "$CLAUDE_BIN" ]; then
+  if "$CLAUDE_BIN" plugin list 2>/dev/null | grep -q 'claude-mem'; then
+    :
+  else
+    log "Installing claude-mem plugin"
+    "$CLAUDE_BIN" plugin marketplace add thedotmack/claude-mem >/dev/null 2>&1 || true
+    "$CLAUDE_BIN" plugin install claude-mem@thedotmack >/dev/null 2>&1 \
+      || log "claude-mem install failed: run 'claude plugin install claude-mem@thedotmack' to see why"
+  fi
+else
+  log "Claude Code not found: skipped claude-mem plugin"
+fi
+
 log "Done. Open a new terminal to pick up shell changes."
