@@ -222,4 +222,43 @@ else
   log "Claude Code not found: skipped Firebase plugin"
 fi
 
+# ---------------------------------------------------------------- npm
+# Keeps npm on its latest release, so a new or rebuilt codespace doesn't fall
+# back to the npm that came with its Node. Skipped if npm is already current.
+# Newer npm releases drop older Node versions, so the update only runs when
+# this machine's Node is one the new npm supports. Never uses sudo: where the
+# global folder needs root (like a system Node on Crostini), it just warns.
+if command -v npm >/dev/null && command -v node >/dev/null; then
+  npm_check() { if command -v timeout >/dev/null; then timeout 60 "$@"; else "$@"; fi; }
+  npm_have="$(npm --version 2>/dev/null || true)"
+  npm_latest="$(npm_check npm view npm@latest version 2>/dev/null || true)"
+  if [ -z "$npm_latest" ]; then
+    log "npm update skipped: couldn't look up the latest npm version"
+  elif [ "$npm_have" = "$npm_latest" ]; then
+    :
+  else
+    npm_engines="$(npm_check npm view "npm@$npm_latest" engines.node 2>/dev/null || true)"
+    # Check Node against the new npm's range with the semver copy npm ships.
+    node_ok="$(NPM_SEMVER="$(npm root -g 2>/dev/null)/npm/node_modules/semver" \
+      RANGE="$npm_engines" node -e '
+        try {
+          const semver = require(process.env.NPM_SEMVER);
+          const range = process.env.RANGE;
+          console.log(!range || semver.satisfies(process.version, range) ? "yes" : "no");
+        } catch (e) { console.log("unknown"); }' 2>/dev/null || echo unknown)"
+    if [ "$node_ok" = "no" ]; then
+      log "npm update skipped: npm $npm_latest needs Node $npm_engines, this machine has $(node --version)"
+    else
+      log "Updating npm $npm_have -> $npm_latest"
+      if npm_check npm install -g "npm@$npm_latest" >/dev/null 2>&1; then
+        log "npm is now $(npm --version 2>/dev/null || echo unknown)"
+      else
+        log "npm update failed: run 'npm install -g npm@latest' to see why"
+      fi
+    fi
+  fi
+else
+  log "npm not found: skipped npm update"
+fi
+
 log "Done. Open a new terminal to pick up shell changes."
