@@ -203,4 +203,23 @@ else
   log "Claude Code not found: skipped claude-mem plugin"
 fi
 
+# ---------------------------------------------------------------- Firebase
+# Firebase's agent skills and MCP server for Claude Code, from Firebase's own
+# repo (firebase/agent-skills). It's a plugin, so Claude Code installs it.
+# The MCP server runs through npx (needs Node) and wants one sign-in per
+# machine: npx -y firebase-tools@latest login (add --no-localhost in a codespace).
+# Antigravity gets Firebase from its own Marketplace, not from this script.
+if [ -x "$CLAUDE_BIN" ]; then
+  if "$CLAUDE_BIN" plugin list 2>/dev/null | grep -q 'firebase@firebase'; then
+    :
+  else
+    log "Installing Firebase plugin"
+    "$CLAUDE_BIN" plugin marketplace add firebase/agent-skills >/dev/null 2>&1 || true
+    "$CLAUDE_BIN" plugin install firebase@firebase >/dev/null 2>&1 \
+      || log "Firebase install failed: run 'claude plugin install firebase@firebase' to see why"
+  fi
+else
+  log "Claude Code not found: skipped Firebase plugin"
+fi
+
 log "Done. Open a new terminal to pick up shell changes."
