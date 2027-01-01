@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Stops a push whose new commits hold a key file or a secret.
+# It runs at push time, not commit time, because savepoint skips commit hooks.
+# A repo that sets its own core.hooksPath (like agentic-lab, through husky)
+# doesn't use this file.
+set -uo pipefail
+
+here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+refs="$(cat)"
+say() { printf '[secret scan] %s\n' "$*" >&2; }
+
+blocked() {
+  say "Push stopped. Nothing left this machine."
+  say "Take the secret out of the unpushed commits too, since deleting it in a"
+  say "new commit isn't enough: git reset --soft @{u}, unstage it, commit again."
+  say "False alarm? Push with: git push --no-verify"
+  exit 1
+}
+
+key_files='(^|/)(\.env(\.[^/]*)?|client_secret[^/]*\.json|token([-_.][^/]*)?\.json|[^/]*service[-_]account[^/]*\.json|\.clasprc\.json|key(store)?\.properties|repomix-output\.[^/]*|[^/]*\.(pem|key|p12|pfx|jks|keystore))$'
+fine_files='(^|/)(\.env\.(example|sample|template)|debug\.keystore)$'
+
+scanner="$(command -v gitleaks || true)"
+[ -n "$scanner" ] || scanner="$HOME/.local/bin/gitleaks"
+if [ ! -x "$scanner" ]; then
+  say "gitleaks isn't installed, so only file names are checked. Run dotup to add it."
+  scanner=""
+fi
+
+config=()
+if [ ! -f "$(git rev-parse --show-toplevel 2>/dev/null)/.gitleaks.toml" ]; then
+  config=(--config "$here/../gitleaks.toml")
+fi
+
+while read -r _ local_sha _ remote_sha; do
+  # An all-zero id means the branch is being deleted, or is new on GitHub.
+  [[ "${local_sha:-0}" =~ ^0+$ ]] && continue
+  range=("$local_sha" --not --remotes)
+  if [[ ! "$remote_sha" =~ ^0+$ ]] && git cat-file -e "$remote_sha" 2>/dev/null; then
+    range+=("$remote_sha")
+  fi
+
+  names="$(git -c core.quotePath=false log --format= --name-only --diff-filter=d "${range[@]}" --)" \
+    || { say "Couldn't list the new commits."; blocked; }
+  found="$(grep -iE "$key_files" <<<"$names" | grep -ivE "$fine_files" | sort -u)"
+  if [ -n "$found" ]; then
+    say "These look like key files:"
+    printf '  %s\n' "$found" >&2
+    blocked
+  fi
+
+  [ -n "$scanner" ] || continue
+  "$scanner" git --no-banner --log-level error --redact --verbose --exit-code 3 \
+    "${config[@]}" --log-opts="${range[*]}" . >&2
+  case $? in
+    0) ;;
+    3) say "Found what looks like a secret (hidden above)."; blocked ;;
+    *) say "The scan didn't finish."; blocked ;;
+  esac
+done <<<"$refs"
+
+# Then run the repo's own pre-push hook, if it has one.
+exec "$here/repo-hook" pre-push "$@" <<<"$refs"

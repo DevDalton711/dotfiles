@@ -1,0 +1,25 @@
+# Key files that never belong in a commit, in any project. install.sh copies
+# this list into Git's global ignore file. Files already tracked aren't affected,
+# and a repo can allow one with a "!" line in its own .gitignore.
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+client_secret*.json
+token.json
+token[-_.]*.json
+*service-account*.json
+*service_account*.json
+.clasprc.json
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+!debug.keystore
+key.properties
+keystore.properties
+# Whole-repo exports copy every secret they find.
+repomix-output.*
