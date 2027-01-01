@@ -59,6 +59,60 @@ if ! git config --global --get-all include.path 2>/dev/null | grep -qxF "$GIT_IN
   log "Added git aliases include"
 fi
 
+# ---------------------------------------------------------------- secret guard
+# 1. Git's global ignore file gets the key-file list in git/ignore. It's a block
+#    between markers, because Claude Code adds its own lines to the same file.
+GIT_IGNORE="$(git config --global --type=path core.excludesFile 2>/dev/null || true)"
+GIT_IGNORE="${GIT_IGNORE:-${XDG_CONFIG_HOME:-$HOME/.config}/git/ignore}"
+mkdir -p "$(dirname "$GIT_IGNORE")"
+touch "$GIT_IGNORE"
+tmp="$(mktemp)"
+{
+  sed '/^# >>> dotfiles/,/^# <<< dotfiles/d' "$GIT_IGNORE"
+  echo "# >>> dotfiles: key files"
+  cat "$DOTFILES_DIR/git/ignore"
+  echo "# <<< dotfiles"
+} > "$tmp"
+if ! cmp -s "$tmp" "$GIT_IGNORE"; then
+  cat "$tmp" > "$GIT_IGNORE"
+  log "Updated the key-file list in $GIT_IGNORE"
+fi
+rm "$tmp"
+
+# 2. git/hooks/pre-push scans new commits before they leave this machine.
+GIT_HOOKS="$(git config --global core.hooksPath 2>/dev/null || true)"
+if [ -z "$GIT_HOOKS" ]; then
+  git config --global core.hooksPath "$DOTFILES_DIR/git/hooks"
+  log "Turned on the secret scan before each push"
+elif [ "$GIT_HOOKS" != "$DOTFILES_DIR/git/hooks" ]; then
+  log "Kept this machine's own core.hooksPath ($GIT_HOOKS): no secret scan on push"
+fi
+
+# 3. The scanner: gitleaks, official release, pinned and checked by checksum.
+# To upgrade: change the version and both checksums (on its release page), then
+# run dotup.
+GITLEAKS_VERSION=8.30.1
+case "$(uname -m)" in
+  x86_64) gl_arch=x64 gl_sum=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb ;;
+  aarch64) gl_arch=arm64 gl_sum=e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080 ;;
+  *) gl_arch="" gl_sum="" ;;
+esac
+GITLEAKS_BIN="$HOME/.local/bin/gitleaks"
+if [ "$("$GITLEAKS_BIN" version 2>/dev/null || true)" != "$GITLEAKS_VERSION" ]; then
+  tmp="$(mktemp -d)"
+  if [ -n "$gl_arch" ] \
+    && curl -fsSL -o "$tmp/gitleaks.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/v$GITLEAKS_VERSION/gitleaks_${GITLEAKS_VERSION}_linux_$gl_arch.tar.gz" \
+    && echo "$gl_sum  $tmp/gitleaks.tar.gz" | sha256sum -c --status \
+    && tar -xzf "$tmp/gitleaks.tar.gz" -C "$tmp" gitleaks; then
+    mkdir -p "$(dirname "$GITLEAKS_BIN")"
+    install -m 755 "$tmp/gitleaks" "$GITLEAKS_BIN"
+    log "Installed gitleaks $GITLEAKS_VERSION"
+  else
+    log "gitleaks install failed: pushes only get the file name check. Run dotup to retry."
+  fi
+  rm -r "$tmp"
+fi
+
 # ---------------------------------------------------------------- agent skills
 # Each repo skill is linked one by one, so a skills folder can still hold
 # skills that aren't in the repo (like Claude Code's own synced/ folder),

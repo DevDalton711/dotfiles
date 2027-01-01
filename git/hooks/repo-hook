@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Git uses one hooks folder at a time. With core.hooksPath pointing here, this
+# passes each hook on to the repo's own .git/hooks, so those keep working.
+name="$(basename "$0")"
+if [ "$name" = repo-hook ]; then name="$1"; shift; fi
+own="$(git rev-parse --git-common-dir)/hooks/$name"
+[ -x "$own" ] || exit 0
+exec "$own" "$@"

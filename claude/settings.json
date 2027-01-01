@@ -25,7 +25,15 @@
       "Read(./.env.*)",
       "Read(**/client_secret*.json)",
       "Read(**/token*.json)",
-      "Read(**/.clasprc.json)"
+      "Read(**/.clasprc.json)",
+      "Read(**/*service-account*.json)",
+      "Read(**/*service_account*.json)",
+      "Read(**/*.pem)",
+      "Read(**/*.key)",
+      "Read(**/*.jks)",
+      "Read(**/*.keystore)",
+      "Read(**/key.properties)",
+      "Read(**/keystore.properties)"
     ]
   }
 }
